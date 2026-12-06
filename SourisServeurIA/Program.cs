@@ -2,8 +2,9 @@
 using System.Collections.Generic;
 using System.ComponentModel;
 using System.IO;
-using System.Text.Json;
 using System.Linq;
+using System.Text.Json;
+using System.Text.Json.Serialization;
 
 // Map JSON
 public class Map
@@ -38,7 +39,7 @@ public class Mouse
     public AiAlgorithm AiAlgorithm { get; set; }
     public Orientation Orientation { get; set; }
     public Position NextPosition { get; set; }
-    public int CheeseEatenId { get; set; }
+    public int? CheeseEatenId { get; set; }
 }
 
 public class MouseState
@@ -70,7 +71,7 @@ public enum Orientation : int
     Up = 0,
     Right = 1,
     Down = 2,
-    Left = 4
+    Left = 3
 }
 
 public class MapObject
@@ -95,14 +96,13 @@ public enum ObjectType : int
 // IA -> Serveur JSON
 public class ToServer
 {
-    List<Decision> Decisions { get; set; }
+    public List<Decision> Decisions { get; set; }
 }
 
 public class Decision
 {
     public int MouseId { get; set; }
-    public ActionType ActionType { get; set; }
-    
+    public List<Action> Actions { get; set; }
 }
 
 public enum ActionType : int
@@ -111,16 +111,35 @@ public enum ActionType : int
     EatCheese = 1,
     Fight = 2
 }
+
+[JsonPolymorphic(TypeDiscriminatorPropertyName = "ignore")]
+[JsonDerivedType(typeof(InteractAction), "interactAction")]
+[JsonDerivedType(typeof(MoveAction), "moveAction")]
+public abstract class Action
+{
+    public ActionType ActionType { get; set; }
+}
+
+public class InteractAction : Action
+{
+    public int ObjectId { get; set; }
+}
+
+public class MoveAction : Action
+{
+    public Position Position { get; set; }
+}
 // ~~ IA -> Serveur JSON
 
 class Program
 {
     static void Main()
     {
-        string mapFilePath = "maze123.json";
+        // remplacer par appeler fonction avec path en argument
+        string mapFilePath = "../../../maze123.json";
         string mapJsonString = File.ReadAllText(mapFilePath);
 
-        string fromServerFilePath = "ServeurToIA.json";
+        string fromServerFilePath = "../../../ServeurToIA.json";
         string fromServerString = File.ReadAllText(fromServerFilePath);
 
         var options = new JsonSerializerOptions
@@ -131,8 +150,6 @@ class Program
         Map map = JsonSerializer.Deserialize<Map>(mapJsonString, options);
 
         FromServer fromServer = JsonSerializer.Deserialize<FromServer>(fromServerString, options);
-
-        Console.WriteLine("allo");
 
         foreach (Mouse mouse in fromServer.Mice)
         {
@@ -162,19 +179,19 @@ class Program
         int mouseIndex = mouse.Position.X + mouse.Position.Y * width;
 
         // Up
-        if (mouseIndex - width >= 0 && map.Tiles[mouseIndex - width] == 1)
+        if (mouseIndex - width >= 0 && map.Tiles[mouseIndex - width] != 1)
             availableIndexes.Add(mouseIndex - width);
         
         // Left
-        if (mouseIndex % width != 0 && map.Tiles[mouseIndex - 1] == 1)
+        if (mouseIndex % width != 0 && map.Tiles[mouseIndex - 1] != 1)
             availableIndexes.Add(mouseIndex - 1);
         
         // Down
-        if (mouseIndex + width <= map.Tiles.Count - 1 && map.Tiles[mouseIndex + width] == 1)
+        if (mouseIndex + width <= map.Tiles.Count - 1 && map.Tiles[mouseIndex + width] != 1)
             availableIndexes.Add(mouseIndex + width);
         
         // Right
-        if ((mouseIndex + 1) % width != 0 && map.Tiles[mouseIndex + 1] == 1)
+        if ((mouseIndex + 1) % width != 0 && map.Tiles[mouseIndex + 1] != 1)
             availableIndexes.Add(mouseIndex + 1);
 
         int randomIndex = Random.Shared.Next(availableIndexes.Count);
@@ -203,22 +220,22 @@ class Program
             switch (orientation)
             {
                 case Orientation.Right:
-                    if ((mouseIndex + 1) % width != 0 && map.Tiles[mouseIndex + 1] == 1)
+                    if ((mouseIndex + 1) % width != 0 && map.Tiles[mouseIndex + 1] != 1)
                         nextIndex = mouseIndex + 1;
                     break;
 
                 case Orientation.Left:
-                    if (mouseIndex % width != 0 && map.Tiles[mouseIndex - 1] == 1)
+                    if (mouseIndex % width != 0 && map.Tiles[mouseIndex - 1] != 1)
                         nextIndex = mouseIndex - 1;
                     break;
                     
                 case Orientation.Up:
-                    if (mouseIndex - width >= 0 && map.Tiles[mouseIndex - width] == 1)
+                    if (mouseIndex - width >= 0 && map.Tiles[mouseIndex - width] != 1)
                         nextIndex = mouseIndex - width;
                     break;
 
                 case Orientation.Down:
-                    if (mouseIndex + width <= map.Tiles.Count - 1 && map.Tiles[mouseIndex + width] == 1)
+                    if (mouseIndex + width <= map.Tiles.Count - 1 && map.Tiles[mouseIndex + width] != 1)
                         nextIndex = mouseIndex + width;
                     break;
             }
@@ -282,6 +299,48 @@ class Program
 
     static private void MakeDecisions(List<Mouse> mice)
     {
+        List<Decision> decisions = new List<Decision>();
 
+        foreach (Mouse mouse in mice)
+        {
+            List<Action> actions = new List<Action>();
+
+            Position nextPosition = new Position
+            {
+                X = mouse.NextPosition.X,
+                Y = mouse.NextPosition.Y
+            };
+            
+            actions.Add(new MoveAction
+            {
+                ActionType = ActionType.Move,
+                Position = nextPosition
+            });
+
+            if (mouse.CheeseEatenId != null)
+            {
+                actions.Add(new InteractAction
+                {
+                    ActionType = ActionType.EatCheese,
+                    ObjectId = (int)mouse.CheeseEatenId
+                });
+            }
+            
+            Decision decision = new Decision
+            {
+                MouseId = mouse.Id,
+                Actions = actions
+            };
+            
+            decisions.Add(decision);
+        }
+
+        ToServer toServer = new ToServer { Decisions = decisions };
+
+        var options = new JsonSerializerOptions { WriteIndented = true, PropertyNamingPolicy = JsonNamingPolicy.CamelCase };
+
+        string jsonString = JsonSerializer.Serialize(toServer, options);
+
+        Console.WriteLine(jsonString); // remplacer par envoi au serveur
     }
 }
