@@ -1,26 +1,11 @@
-﻿using System;
+﻿using SourisServeurIA;
+using System;
 using System.Collections.Generic;
 using System.ComponentModel;
 using System.IO;
 using System.Linq;
 using System.Text.Json;
 using System.Text.Json.Serialization;
-
-// Map JSON
-public class Map
-{
-    public int Id { get; set; }
-    public string Name { get; set; }
-    public GridConfig GridConfig { get; set; }
-    public List<int> Tiles { get; set; }
-}
-
-public class GridConfig
-{
-    public int Width { get; set; }
-    public int Height { get; set; }
-}
-// ~~ Map JSON
 
 // Serveur -> IA JSON
 public class FromServer
@@ -138,6 +123,10 @@ class Program
         // remplacer par appeler fonction avec path en argument
         string mapFilePath = "../../../maze123.json";
         string mapJsonString = File.ReadAllText(mapFilePath);
+
+        // TODO: load the map first. The test ServeurToIA.json doesn't fit the server data for testing.
+        // string mapJsonString = HttpMiniClient.GetRawStringAsync("http://127.0.0.1:5000/").GetAwaiter().GetResult();
+        // List<Map> maps = JsonSerializer.Deserialize<List<Map>>(mapJsonString, options);
 
         string fromServerFilePath = "../../../ServeurToIA.json";
         string fromServerString = File.ReadAllText(fromServerFilePath);
