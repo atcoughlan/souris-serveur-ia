@@ -1,20 +1,15 @@
 ﻿using SourisServeurIA;
+using SourisServeurIA.WebServices;
 using System;
 using System.Collections.Generic;
 using System.ComponentModel;
 using System.IO;
 using System.Linq;
+using System.Net;
 using System.Text.Json;
 using System.Text.Json.Serialization;
 
 // Serveur -> IA JSON
-public class FromServer
-{
-    public int MapId { get; set; }
-    public List<Mouse> Mice { get; set; }
-    public List<MapObject> Objects { get; set; }
-}
-
 public class Mouse
 {
     public int Id { get; set; }
@@ -120,45 +115,33 @@ class Program
 {
     static void Main()
     {
+        var options = new JsonSerializerOptions
+        {
+            PropertyNameCaseInsensitive = true
+        };
         // remplacer par appeler fonction avec path en argument
         string mapFilePath = "../../../maze123.json";
         string mapJsonString = File.ReadAllText(mapFilePath);
+        Map map = JsonSerializer.Deserialize<Map>(mapJsonString, options);
 
         // TODO: load the map first. The test ServeurToIA.json doesn't fit the server data for testing.
         // string mapJsonString = HttpMiniClient.GetRawStringAsync("http://127.0.0.1:5000/").GetAwaiter().GetResult();
         // List<Map> maps = JsonSerializer.Deserialize<List<Map>>(mapJsonString, options);
 
-        string fromServerFilePath = "../../../ServeurToIA.json";
-        string fromServerString = File.ReadAllText(fromServerFilePath);
-
-        var options = new JsonSerializerOptions
+        var server = new TcpMiniServer(IPAddress.Loopback, 5013);
+        server.FromServerReceived += (_, e) =>
         {
-            PropertyNameCaseInsensitive = true
+            Console.WriteLine("running ai from event");
+            RunAiBatchAndSend(e.Items, map, server);
+            Console.WriteLine("done running ai, and sent to server");
         };
 
-        Map map = JsonSerializer.Deserialize<Map>(mapJsonString, options);
+        server.Start();
+        Console.WriteLine("Server running on 127.0.0.1:5013. Press Enter to stop...");
+        Console.ReadLine();
 
-        FromServer fromServer = JsonSerializer.Deserialize<FromServer>(fromServerString, options);
+        server.DisposeAsync().AsTask().GetAwaiter().GetResult();
 
-        foreach (Mouse mouse in fromServer.Mice)
-        {
-            switch (mouse.AiAlgorithm)
-            {
-                case AiAlgorithm.Random:
-                    FindNextPositionRandom(mouse, map);
-                    break;
-
-                case AiAlgorithm.RightWall:
-                    FindNextPositionRightWall(mouse, map);
-                    break;
-            }
-        }
-
-        HandleCollisions(fromServer.Mice);
-
-        HandleCheese(fromServer.Mice, fromServer.Objects);
-
-        MakeDecisions(fromServer.Mice);
     }
 
     static private void FindNextPositionRandom(Mouse mouse, Map map)
@@ -286,6 +269,7 @@ class Program
         }
     }
 
+    // @deprecated
     static private void MakeDecisions(List<Mouse> mice)
     {
         List<Decision> decisions = new List<Decision>();
@@ -331,5 +315,172 @@ class Program
         string jsonString = JsonSerializer.Serialize(toServer, options);
 
         Console.WriteLine(jsonString); // remplacer par envoi au serveur
+    }
+
+    static void RunAiAndSend(FromServer fromServer, Map map, TcpMiniServer server)
+    {
+        if (fromServer.Mice is null)
+        {
+            return;
+        }
+
+        // TODO: uncomment when using real map, and positions...
+        /*
+        foreach (Mouse mouse in fromServer.Mice)
+        {
+            switch (mouse.AiAlgorithm)
+            {
+                case AiAlgorithm.Random:
+                    FindNextPositionRandom(mouse, map);
+                    break;
+
+                case AiAlgorithm.RightWall:
+                    FindNextPositionRightWall(mouse, map);
+                    break;
+            }
+        }
+
+
+        HandleCollisions(fromServer.Mice);
+        HandleCheese(fromServer.Mice, fromServer.Objects ?? new List<MapObject>());
+        ToServer toServer = BuildDecisions();
+        */
+
+        ToServer toServer = BuildTestDecisions();
+        SendToServer(server, toServer);
+    }
+
+    static void RunAiBatchAndSend(IReadOnlyList<FromServer> items, Map map, TcpMiniServer server)
+    {
+        List<Decision> allDecisions = new();
+
+        /*
+        foreach (FromServer fromServer in items)
+        {
+            if (fromServer.Mice is null)
+            {
+                continue;
+            }
+
+            foreach (Mouse mouse in fromServer.Mice)
+            {
+                switch (mouse.AiAlgorithm)
+                {
+                    case AiAlgorithm.Random:
+                        FindNextPositionRandom(mouse, map);
+                        break;
+
+                    case AiAlgorithm.RightWall:
+                        FindNextPositionRightWall(mouse, map);
+                        break;
+                }
+            }
+
+            HandleCollisions(fromServer.Mice);
+            HandleCheese(fromServer.Mice, fromServer.Objects ?? new List<MapObject>());
+
+            ToServer itemDecisions = BuildDecisions(fromServer.Mice);
+            if (itemDecisions.Decisions is not null)
+            {
+                allDecisions.AddRange(itemDecisions.Decisions);
+            }
+        }
+
+        ToServer batchPayload = new() { Decisions = allDecisions };
+        */
+        ToServer batchPayload = BuildTestDecisions();
+        SendToServer(server, batchPayload);
+    }
+
+    static ToServer BuildDecisions(List<Mouse> mice)
+    {
+        List<Decision> decisions = new();
+
+        foreach (Mouse mouse in mice)
+        {
+            List<Action> actions = new()
+        {
+            new MoveAction
+            {
+                ActionType = ActionType.Move,
+                Position = new Position
+                {
+                    X = mouse.NextPosition.X,
+                    Y = mouse.NextPosition.Y
+                }
+            }
+        };
+
+            if (mouse.CheeseEatenId != null)
+            {
+                actions.Add(new InteractAction
+                {
+                    ActionType = ActionType.EatCheese,
+                    ObjectId = (int)mouse.CheeseEatenId
+                });
+            }
+
+            decisions.Add(new Decision
+            {
+                MouseId = mouse.Id,
+                Actions = actions
+            });
+        }
+
+        return new ToServer { Decisions = decisions };
+    }
+    static ToServer BuildTestDecisions()
+    {
+        List<Decision> decisions = new()
+    {
+        new Decision
+        {
+            MouseId = 1,
+            Actions = new List<Action>
+            {
+                new MoveAction
+                {
+                    ActionType = ActionType.Move,
+                    Position = new Position { X = 2, Y = 3 }
+                }
+            }
+        },
+        new Decision
+        {
+            MouseId = 2,
+            Actions = new List<Action>
+            {
+                new MoveAction
+                {
+                    ActionType = ActionType.Move,
+                    Position = new Position { X = 5, Y = 1 }
+                },
+                new InteractAction
+                {
+                    ActionType = ActionType.EatCheese,
+                    ObjectId = 10
+                }
+            }
+        },
+        new Decision
+        {
+            MouseId = 3,
+            Actions = new List<Action>
+            {
+                new MoveAction
+                {
+                    ActionType = ActionType.Move,
+                    Position = new Position { X = 4, Y = 4 }
+                }
+            }
+        }
+    };
+
+        return new ToServer { Decisions = decisions };
+    }
+
+    static void SendToServer(TcpMiniServer server, ToServer toServer)
+    {
+        server.SendToServerAsync(toServer).GetAwaiter().GetResult();
     }
 }
