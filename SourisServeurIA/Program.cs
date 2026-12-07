@@ -120,13 +120,14 @@ class Program
             PropertyNameCaseInsensitive = true
         };
         // remplacer par appeler fonction avec path en argument
-        string mapFilePath = "../../../maze123.json";
-        string mapJsonString = File.ReadAllText(mapFilePath);
-        Map map = JsonSerializer.Deserialize<Map>(mapJsonString, options);
+        //string mapFilePath = "../../../maze123.json";
+        //string mapJsonString = File.ReadAllText(mapFilePath);
+        //Map map = JsonSerializer.Deserialize<Map>(mapJsonString, options);
 
-        // TODO: load the map first. The test ServeurToIA.json doesn't fit the server data for testing.
-        // string mapJsonString = HttpMiniClient.GetRawStringAsync("http://127.0.0.1:5000/").GetAwaiter().GetResult();
-        // List<Map> maps = JsonSerializer.Deserialize<List<Map>>(mapJsonString, options);
+        //TODO: load the map first. The test ServeurToIA.json doesn't fit the server data for testing.
+        string mapJsonString = HttpMiniClient.GetRawStringAsync("http://127.0.0.1:5000/").GetAwaiter().GetResult();
+        List<Map> maps = JsonSerializer.Deserialize<List<Map>>(mapJsonString, options);
+        Map map = maps[0];
 
         var server = new TcpMiniServer(IPAddress.Loopback, 5013);
         server.FromServerReceived += (_, e) =>
@@ -146,38 +147,36 @@ class Program
 
     static private void FindNextPositionRandom(Mouse mouse, Map map)
     {
-        List<int> availableIndexes = new();
-        int width = map.GridConfig.Width;
-        int mouseIndex = mouse.Position.X + mouse.Position.Y * width;
+        Orientation[] directions =
+        {
+            Orientation.Up,
+            Orientation.Left,
+            Orientation.Down,
+            Orientation.Right
+        };
 
-        // Up
-        if (mouseIndex - width >= 0 && map.Tiles[mouseIndex - width] != 1)
-            availableIndexes.Add(mouseIndex - width);
-        
-        // Left
-        if (mouseIndex % width != 0 && map.Tiles[mouseIndex - 1] != 1)
-            availableIndexes.Add(mouseIndex - 1);
-        
-        // Down
-        if (mouseIndex + width <= map.Tiles.Count - 1 && map.Tiles[mouseIndex + width] != 1)
-            availableIndexes.Add(mouseIndex + width);
-        
-        // Right
-        if ((mouseIndex + 1) % width != 0 && map.Tiles[mouseIndex + 1] != 1)
-            availableIndexes.Add(mouseIndex + 1);
+        List<Position> availablePositions = new();
+        foreach (Orientation dir in directions)
+        {
+            Position candidate = GetNeighbor(mouse.Position, dir);
+            if (IsWalkable(map, candidate.X, candidate.Y))
+            {
+                availablePositions.Add(candidate);
+            }
+        }
 
-        int randomIndex = Random.Shared.Next(availableIndexes.Count);
+        if (availablePositions.Count == 0)
+        {
+            mouse.NextPosition = new Position { X = mouse.Position.X, Y = mouse.Position.Y };
+            return;
+        }
 
-        int chosenIndex = availableIndexes[randomIndex];
-
-        mouse.NextPosition = new Position { X = chosenIndex / width, Y = chosenIndex % width };
+        int randomIndex = Random.Shared.Next(availablePositions.Count);
+        mouse.NextPosition = availablePositions[randomIndex];
     }
 
     static private void FindNextPositionRightWall(Mouse mouse, Map map)
     {
-        int width = map.GridConfig.Width;
-        int mouseIndex = mouse.Position.X + mouse.Position.Y * width;
-
         Orientation[] priorities =
         {
             (Orientation)(((int)mouse.Orientation + 1) % 4),
@@ -186,44 +185,26 @@ class Program
             (Orientation)(((int)mouse.Orientation + 2) % 4)
         };
 
-        int nextIndex = -1;
         foreach (Orientation orientation in priorities)
         {
-            switch (orientation)
+            Position candidate = GetNeighbor(mouse.Position, orientation);
+            if (IsWalkable(map, candidate.X, candidate.Y))
             {
-                case Orientation.Right:
-                    if ((mouseIndex + 1) % width != 0 && map.Tiles[mouseIndex + 1] != 1)
-                        nextIndex = mouseIndex + 1;
-                    break;
-
-                case Orientation.Left:
-                    if (mouseIndex % width != 0 && map.Tiles[mouseIndex - 1] != 1)
-                        nextIndex = mouseIndex - 1;
-                    break;
-                    
-                case Orientation.Up:
-                    if (mouseIndex - width >= 0 && map.Tiles[mouseIndex - width] != 1)
-                        nextIndex = mouseIndex - width;
-                    break;
-
-                case Orientation.Down:
-                    if (mouseIndex + width <= map.Tiles.Count - 1 && map.Tiles[mouseIndex + width] != 1)
-                        nextIndex = mouseIndex + width;
-                    break;
+                mouse.NextPosition = candidate;
+                return;
             }
-
-            if (nextIndex != -1)
-                break;
         }
 
-        mouse.NextPosition = new Position { X = nextIndex / width, Y = nextIndex % width };
+        mouse.NextPosition = new Position { X = mouse.Position.X, Y = mouse.Position.Y };
     }
 
     static private void HandleCollisions(List<Mouse> mice)
     {
-        var collisions = mice.GroupBy(m => new {m.NextPosition.X, m.NextPosition.Y}).Where(g => g.Count() > 1);
+        var collisions = mice
+            .GroupBy(m => new { m.NextPosition.X, m.NextPosition.Y })
+            .Where(g => g.Count() > 1);
 
-        foreach(var collision in collisions)
+        foreach (var collision in collisions)
         {
             Mouse[] fighters = collision.ToArray();
 
@@ -231,20 +212,24 @@ class Program
 
             for (int i = 0; i < fighters.Length; ++i)
             {
-                if (i !=  fightWinnerIndex) // Loser
+                if (i != fightWinnerIndex) // Loser
                 {
-                    mice[i].NextPosition = mice[i].Position;
-                    
-                    if (mice[i].ContextualState != null)
+                    fighters[i].NextPosition = new Position
                     {
-                        mice[i].ContextualState.Fight = false;
+                        X = fighters[i].Position.X,
+                        Y = fighters[i].Position.Y
+                    };
+
+                    if (fighters[i].ContextualState != null)
+                    {
+                        fighters[i].ContextualState.Fight = false;
                     }
                 }
                 else // Winner
                 {
-                    if (mice[i].ContextualState != null)
+                    if (fighters[i].ContextualState != null)
                     {
-                        mice[i].ContextualState.Fight = true;
+                        fighters[i].ContextualState.Fight = true;
                     }
                 }
             }
@@ -253,17 +238,18 @@ class Program
 
     static private void HandleCheese(List<Mouse> mice, List<MapObject> objects)
     {
-        foreach(Mouse mouse in mice)
+        foreach (Mouse mouse in mice)
         {
-            foreach(MapObject obj in objects)
+            mouse.CheeseEatenId = null;
+
+            foreach (MapObject obj in objects)
             {
                 if (obj.Type == ObjectType.Cheese
-                    && !obj.State.Eaten
                     && mouse.NextPosition.X == obj.Position.X
                     && mouse.NextPosition.Y == obj.Position.Y)
                 {
-                    obj.State.Eaten = true;
                     mouse.CheeseEatenId = obj.Id;
+                    break;
                 }
             }
         }
@@ -362,28 +348,31 @@ class Program
                 continue;
             }
 
-            // Uncomment when ready to use live AI logic instead of test decisions:
-            // foreach (Mouse mouse in fromServer.Mice)
-            // {
-            //     switch (mouse.AiAlgorithm)
-            //     {
-            //         case AiAlgorithm.Random:
-            //             FindNextPositionRandom(mouse, map);
-            //             break;
-            //
-            //         case AiAlgorithm.RightWall:
-            //             FindNextPositionRightWall(mouse, map);
-            //             break;
-            //     }
-            // }
-            //
-            // HandleCollisions(fromServer.Mice);
-            // HandleCheese(fromServer.Mice, fromServer.Objects ?? new List<MapObject>());
-            //
-            // ToServer sessionDecisions = BuildDecisions(fromServer.Mice);
-            // batchDecisions.Add(sessionDecisions.Decisions ?? new List<Decision>());
+            foreach (Mouse mouse in fromServer.Mice)
+            {
+                if (!mouse.State.Alive)
+                {
+                    mouse.NextPosition = new Position { X = mouse.Position.X, Y = mouse.Position.Y };
+                    continue;
+                }
 
-            batchDecisions.Add(BuildTestDecisions().Decisions);
+                switch (mouse.AiAlgorithm)
+                {
+                    case AiAlgorithm.Random:
+                        FindNextPositionRandom(mouse, map);
+                        break;
+
+                    case AiAlgorithm.RightWall:
+                        FindNextPositionRightWall(mouse, map);
+                        break;
+                }
+            }
+
+            HandleCollisions(fromServer.Mice);
+            HandleCheese(fromServer.Mice, fromServer.Objects ?? new List<MapObject>());
+
+            ToServer sessionDecisions = BuildDecisions(fromServer.Mice);
+            batchDecisions.Add(sessionDecisions.Decisions ?? new List<Decision>());
         }
 
         server.SendDecisionsBatchAsync(batchDecisions).GetAwaiter().GetResult();
@@ -475,6 +464,25 @@ class Program
 
         return new ToServer { Decisions = decisions };
     }
+
+    static private bool IsWalkable(Map map, int row, int col)
+    {
+        int width = map.GridConfig.Width;
+        int height = map.GridConfig.Height;
+        if (row < 0 || col < 0 || row >= height || col >= width) return false;
+
+        int index = row * width + col;
+        return index >= 0 && index < map.Tiles.Count && map.Tiles[index] != 1;
+    }
+
+    static private Position GetNeighbor(Position pos, Orientation orientation) => orientation switch
+    {
+        Orientation.Up => new Position { X = pos.X - 1, Y = pos.Y },
+        Orientation.Down => new Position { X = pos.X + 1, Y = pos.Y },
+        Orientation.Left => new Position { X = pos.X, Y = pos.Y - 1 },
+        Orientation.Right => new Position { X = pos.X, Y = pos.Y + 1 },
+        _ => new Position { X = pos.X, Y = pos.Y }
+    };
 
     static void SendToServer(TcpMiniServer server, ToServer toServer)
     {
