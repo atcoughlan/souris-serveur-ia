@@ -352,44 +352,41 @@ class Program
 
     static void RunAiBatchAndSend(IReadOnlyList<FromServer> items, Map map, TcpMiniServer server)
     {
-        List<Decision> allDecisions = new();
+        List<List<Decision>> batchDecisions = new();
 
-        /*
         foreach (FromServer fromServer in items)
         {
             if (fromServer.Mice is null)
             {
+                batchDecisions.Add(new List<Decision>());
                 continue;
             }
 
-            foreach (Mouse mouse in fromServer.Mice)
-            {
-                switch (mouse.AiAlgorithm)
-                {
-                    case AiAlgorithm.Random:
-                        FindNextPositionRandom(mouse, map);
-                        break;
+            // Uncomment when ready to use live AI logic instead of test decisions:
+            // foreach (Mouse mouse in fromServer.Mice)
+            // {
+            //     switch (mouse.AiAlgorithm)
+            //     {
+            //         case AiAlgorithm.Random:
+            //             FindNextPositionRandom(mouse, map);
+            //             break;
+            //
+            //         case AiAlgorithm.RightWall:
+            //             FindNextPositionRightWall(mouse, map);
+            //             break;
+            //     }
+            // }
+            //
+            // HandleCollisions(fromServer.Mice);
+            // HandleCheese(fromServer.Mice, fromServer.Objects ?? new List<MapObject>());
+            //
+            // ToServer sessionDecisions = BuildDecisions(fromServer.Mice);
+            // batchDecisions.Add(sessionDecisions.Decisions ?? new List<Decision>());
 
-                    case AiAlgorithm.RightWall:
-                        FindNextPositionRightWall(mouse, map);
-                        break;
-                }
-            }
-
-            HandleCollisions(fromServer.Mice);
-            HandleCheese(fromServer.Mice, fromServer.Objects ?? new List<MapObject>());
-
-            ToServer itemDecisions = BuildDecisions(fromServer.Mice);
-            if (itemDecisions.Decisions is not null)
-            {
-                allDecisions.AddRange(itemDecisions.Decisions);
-            }
+            batchDecisions.Add(BuildTestDecisions().Decisions);
         }
 
-        ToServer batchPayload = new() { Decisions = allDecisions };
-        */
-        ToServer batchPayload = BuildTestDecisions();
-        SendToServer(server, batchPayload);
+        server.SendDecisionsBatchAsync(batchDecisions).GetAwaiter().GetResult();
     }
 
     static ToServer BuildDecisions(List<Mouse> mice)
